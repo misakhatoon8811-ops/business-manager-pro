@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="hi-Latn">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101010">
+  <meta name="description" content="Dukaan ke bills, stock, customers, khata aur reports ek hi app mein.">
+  <title>Business Manager Pro</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <style>
+    :root{color-scheme:dark;--bg:#101010;--card:#1b1a17;--ink:#f3efe4;--mute:#aaa393;--gold:#e6bd55;--line:#37332a}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+    header{display:flex;align-items:center;gap:12px;padding:14px max(16px,env(safe-area-inset-left));background:#171613;border-bottom:1px solid var(--line)}
+    h1{font-size:19px;color:var(--gold);margin:0;flex:1}
+    h2{font-size:16px;color:var(--gold);margin:22px 0 10px}
+    nav{display:flex;overflow-x:auto;gap:6px;padding:9px 12px;border-bottom:1px solid var(--line);scrollbar-width:thin}
+    main{max-width:900px;margin:auto;padding:14px 14px calc(28px + env(safe-area-inset-bottom))}
+    button,input,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px}
+    button{cursor:pointer;white-space:nowrap;touch-action:manipulation}
+    button:hover{border-color:var(--gold)}
+    .on,.go{background:var(--gold);color:#16130a;font-weight:700}
+    .install{border-color:var(--gold)}
+    form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:9px}
+    label{display:grid;gap:4px;font-size:12px;color:var(--mute)}
+    input,select{width:100%;min-width:0}
+    .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:9px}
+    .stats div{background:var(--card);border:1px solid #25231e;border-radius:10px;padding:12px}
+    .stats b{display:block;font-size:20px;color:var(--gold);overflow-wrap:anywhere}
+    .row{display:flex;flex-wrap:wrap;gap:7px;align-items:center;border-bottom:1px solid var(--line);padding:10px 0}
+    .row span{flex:1;min-width:170px;overflow-wrap:anywhere}
+    small,.muted{color:var(--mute)}
+    .bars{display:flex;gap:8px;height:135px;align-items:end}
+    .bars div{flex:1;text-align:center;font-size:11px;min-width:32px}
+    .bars i{display:block;background:var(--gold);border-radius:4px 4px 0 0}
+    #msg{color:var(--gold);padding:6px 14px;min-height:28px}
+    .notice{border:1px solid var(--line);background:var(--card);padding:12px;border-radius:10px;color:var(--mute)}
+    .notice strong{color:var(--gold)}
+    a{color:var(--gold)}
+    @media(max-width:520px){header{padding-right:12px}h1{font-size:17px}main{padding-inline:11px}.row span{min-width:100%}}
+    @media print{body>*{display:none!important}#printable{display:block!important;color:#111;background:#fff;padding:24px;font:14px/1.5 Arial,sans-serif}#printable h1{color:#111}#printable table{width:100%;border-collapse:collapse}#printable td,#printable th{border-bottom:1px solid #bbb;padding:7px;text-align:left}}
+  </style>
+</head>
+<body>
+  <header><h1>Business Manager Pro</h1><button id="install" class="install" hidden>Install App</button></header>
+  <nav id="nav" aria-label="Main menu"></nav>
+  <div id="msg" role="status" aria-live="polite"></div>
+  <main id="app"></main>
+  <div id="printable" hidden></div>
+  <script>
+    (() => {
+      "use strict";
+      const $ = s => document.querySelector(s);
+      const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+      const number = value => Number(value) || 0;
+      const money = value => "₹" + number(value).toLocaleString("en-IN", {maximumFractionDigits:2});
+      const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0,10);
+      const tabs = {home:"Dashboard",sale:"Bill",buy:"Purchase",quote:"Quotation",product:"Stock",party:"Customer/Supplier",money:"Accounts",staff:"Staff",report:"Reports",backup:"Backup"};
+      const paymentModes = ["Cash","UPI","Card","Bank"];
+      let records = {}, tab = "home", cart = [], editing = null, period = "month", installPrompt = null;
+      const all = type => Object.values(records).filter(item => item.t === type).sort((a,b) => String(b.date || "").localeCompare(String(a.date || "")));
+      const tell = message => { $("#msg").textContent = message; };
+      const saveLocal = () => {
+        try { localStorage.setItem("bmp", JSON.stringify(records)); return true; }
+        catch (error) { tell("Save nahi hua. Storage bhar gaya ho sakta hai; Backup download karein."); return false; }
+      };
+      const put = item => {
+        item.id = item.id || Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+        records[item.id] = item;
+        saveLocal();
+      };
+      const remove = id => { delete records[id]; saveLocal(); };
+      const stock = product => number(product.opening) + ["buy","sale"].reduce((total,type) =>
+        total + all(type).reduce((sum,bill) => sum + (bill.items || []).reduce((n,item) =>
+          n + (item.pid === product.id ? number(item.qty) * (type === "buy" ? 1 : -1) : 0),0),0),0);
+      const nameOf = id => records[id]?.name || "Cash";
+      const due = party => {
+        const supplier = party.kind === "Supplier";
+        const bills = all(supplier ? "buy" : "sale").filter(bill => bill.party === party.id);
+        const payments = all("money").filter(item => item.party === party.id && item.kind === (supplier ? "Payment diya" : "Payment mila"));
+        return bills.reduce((sum,bill) => sum + number(bill.total) - number(bill.paid),0) - payments.reduce((sum,item) => sum + number(item.amount),0);
+      };
+      const totals = from => {
+        const inRange = type => all(type).filter(item => item.date >= from);
+        const sum = (items, getter) => items.reduce((total,item) => total + number(getter(item)),0);
+        const sales = inRange("sale"), moneyEntries = inRange("money");
+        const result = {
+          sales:sum(sales,item => item.total),
+          purchase:sum(inRange("buy"),item => item.total),
+          gst:sum(sales,item => item.tax),
+          income:sum(moneyEntries.filter(item => item.kind === "Income"),item => item.amount),
+          expense:sum(moneyEntries.filter(item => item.kind === "Expense" || item.kind === "Salary/Bonus"),item => item.amount)
+        };
+        result.profit = result.sales - result.gst - sum(sales,bill => (bill.items || []).reduce((n,item) => n + number(item.qty) * number(item.cost),0)) + result.income - result.expense;
+        return result;
+      };
+      const statCards = items => `<div class="stats">${items.map(([label,value]) => `<div>${label}<b>${value}</b></div>`).join("")}</div>`;
+      const field = ([key,label,type,options],values={}) => {
+        const control = options
+          ? `<select name="${key}">${options.map(option => { const [value,text] = Array.isArray(option) ? option : [option,option]; return `<option value="${escapeHtml(value)}" ${values[key] === value ? "selected" : ""}>${escapeHtml(text)}</option>`; }).join("")}</select>`
+          : `<input name="${key}" type="${type || "text"}" ${type === "number" ? 'step="any"' : ""} value="${escapeHtml(values[key] ?? (type === "date" ? today() : ""))}" ${["name","amount","qty"].includes(key) ? "required" : ""}>`;
+        return `<label>${label}${control}</label>`;
+      };
+      const form = (id,fields,button,values) => `<form id="${id}">${fields.map(item => field(item,values)).join("")}<button class="go">${button}</button></form>`;
+      const list = (items,render) => items.length ? items.map(render).join("") : '<p class="muted">Abhi koi record nahi. Upar form bhar kar jodein.</p>';
+      const row = (html,item,actions="") => `<div class="row"><span>${html}</span>${actions}<button data-del="${escapeHtml(item.id)}">Hatayein</button></div>`;
+      const parties = kind => all("party").filter(item => item.kind === kind);
+      const partyOptions = kind => [["","Cash"],...parties(kind).map(item => [item.id,item.name])];
+      function render() {
+        $("#nav").innerHTML = Object.entries(tabs).map(([key,label]) => `<button data-tab="${key}" class="${key === tab ? "on" : ""}">${label}</button>`).join("");
+        let html = `<h2>${tabs[tab]}</h2>`;
+        if (tab === "home") {
+          const todayStats = totals(today()), monthStats = totals(today().slice(0,7));
+          const lowStock = all("product").filter(item => stock(item) <= number(item.low));
+          const months = [5,4,3,2,1,0].map(offset => { const date = new Date(today().slice(0,7) + "-15"); date.setMonth(date.getMonth()-offset); const key = date.toISOString().slice(0,7); return [key,all("sale").filter(item => item.date?.startsWith(key)).reduce((sum,item) => sum + number(item.total),0)]; });
+          const max = Math.max(1,...months.map(item => item[1]));
+          html += statCards([["Aaj ki sale",money(todayStats.sales)],["Is mahine sale",money(monthStats.sales)],["Is mahine purchase",money(monthStats.purchase)],["Is mahine profit",money(monthStats.profit)],["Customer",parties("Customer").length],["Supplier",parties("Supplier").length],["Lena baaki",money(parties("Customer").reduce((sum,item) => sum + due(item),0))],["Dena baaki",money(parties("Supplier").reduce((sum,item) => sum + due(item),0))]]);
+          html += `<h2>6 mahine ki sale</h2><div class="bars">${months.map(([key,value]) => `<div title="${money(value)}"><i style="height:${value/max*100}px"></i>${key.slice(5)}/${key.slice(2,4)}</div>`).join("")}</div><h2>Kam stock alert</h2>`;
+          html += lowStock.length ? lowStock.map(item => `<div class="row">${escapeHtml(item.name)}: ${stock(item)} bacha</div>`).join("") : '<small>Koi alert nahi.</small>';
+        } else if (["sale","buy","quote"].includes(tab)) {
+          const products = all("product");
+          if (!products.length) html += '<p>Pehle <button data-tab="product">Stock me product jodein</button></p>';
+          else {
+            html += form("line",[["pid","Product","",products.map(item => [item.id,`${item.name} (${stock(item)})`])],["qty","Quantity","number"],["rate","Rate (khali = saved rate)","number"]],"Item jodein");
+            html += cart.map((item,index) => `<div class="row"><span>${escapeHtml(item.name)} × ${item.qty} @ ${money(item.rate)}</span><button data-cut="${index}">Nikalein</button></div>`).join("");
+            const subtotal = cart.reduce((sum,item) => sum + item.qty * item.rate,0);
+            html += `<h2>Subtotal ${money(subtotal)}</h2>` + form("bill",[["date","Date","date"],["party",tab === "buy" ? "Supplier" : "Customer","",partyOptions(tab === "buy" ? "Supplier" : "Customer")],["disc","Discount ₹","number"],["gst","GST %","",["0","5","12","18","28","40"]],["mode","Payment mode","",paymentModes],["paid","Paid ₹ (khali = poora)","number"]],"Save karein");
+          }
+          html += list(all(tab),bill => row(`${escapeHtml(bill.no)} · ${escapeHtml(nameOf(bill.party))}<br><small>${escapeHtml(bill.date)} · ${money(bill.total)} · baaki ${money(tab === "quote" ? 0 : bill.total-bill.paid)}</small>`,bill,`<button data-print="${escapeHtml(bill.id)}">PDF / Print</button>`));
+        } else if (["product","party","staff"].includes(tab)) {
+          const fields = {
+            product:[["name","Product naam"],["code","Barcode / code"],["price","Sale rate","number"],["cost","Purchase rate","number"],["opening","Shuru ka stock","number"],["low","Alert limit","number"]],
+            party:[["name","Naam"],["kind","Type","",["Customer","Supplier"]],["phone","Mobile","tel"],["address","Pata"]],
+            staff:[["name","Naam"],["phone","Mobile","tel"],["salary","Mahine ki salary","number"]]
+          }[tab];
+          html += form("master",fields,editing ? "Badlav save karein" : "Jodein",records[editing] || {});
+          if (tab === "staff" && all("staff").length) html += `<h2>Attendance</h2>${form("attendance",[["staff","Staff","",all("staff").map(item => [item.id,item.name])],["date","Date","date"],["status","Status","",["Present","Absent","Half day","Chhutti"]]],"Attendance save karein")}<p><small>Salary/Bonus dene ke liye Accounts me entry karein.</small></p>`;
+          html += list(all(tab),item => {
+            const detail = tab === "product" ? `Stock ${stock(item)} · ${money(item.price)} · ${escapeHtml(item.code)}` : tab === "party" ? `${escapeHtml(item.kind)} · ${escapeHtml(item.phone)} · ${escapeHtml(item.address)} · baaki ${money(due(item))}` : `${escapeHtml(item.phone)} · ${money(item.salary)} · is mahine present ${all("att").filter(att => att.staff === item.id && att.status === "Present" && att.date?.startsWith(today().slice(0,7))).length} din`;
+            return row(`${escapeHtml(item.name)}<br><small>${detail}</small>`,item,`<button data-edit="${escapeHtml(item.id)}">Badlein</button>`);
+          });
+        } else if (tab === "money") {
+          html += form("money",[["date","Date","date"],["kind","Type","",["Expense","Income","Payment mila","Payment diya","Salary/Bonus"]],["party","Kiska (optional)","",[["","—"],...all("party").concat(all("staff")).map(item => [item.id,item.name])]],["amount","Amount ₹","number"],["mode","Mode","",paymentModes],["note","Note"]],"Entry save karein");
+          html += list(all("money"),item => row(`${escapeHtml(item.kind)} · ${money(item.amount)}<br><small>${escapeHtml(item.date)} · ${escapeHtml(item.mode)} · ${item.party ? escapeHtml(nameOf(item.party))+" · " : ""}${escapeHtml(item.note)}</small>`,item));
+        } else if (tab === "report") {
+          const date = today(), start = {today:date,month:date.slice(0,7),year:date.slice(0,4),all:""}[period], result = totals(start);
+          html += Object.entries({today:"Aaj",month:"Is mahine",year:"Is saal",all:"Sab"}).map(([key,label]) => `<button data-period="${key}" class="${key === period ? "on" : ""}">${label}</button> `).join("");
+          html += "<p></p>" + statCards([["Sale",money(result.sales)],["Purchase",money(result.purchase)],["GST (sale par)",money(result.gst)],["Other income",money(result.income)],["Kharch + salary",money(result.expense)],["Profit / Loss",money(result.profit)]]) + '<p><button data-csv class="go">Excel (CSV) download</button></p>';
+        } else if (tab === "backup") {
+          html += '<p class="notice"><strong>Aapka data is browser/device me save hota hai.</strong> Dusre phone ya PC par dekhne ke liye backup download karke wahan restore karein. Website public hai; aapke records public nahi hote.</p><p><button data-backup class="go">Backup download karein</button></p><label>Backup file se restore<input type="file" id="restore" accept=".json,application/json"></label>';
+        }
+        $("#app").innerHTML = html;
+      }
+      function download(filename,data,type="application/octet-stream") {
+        const url = URL.createObjectURL(new Blob([data],{type}));
+        const anchor = document.createElement("a"); anchor.href = url; anchor.download = filename; anchor.click();
+        setTimeout(() => URL.revokeObjectURL(url),1000);
+      }
+      function printBill(id) {
+        const bill = records[id]; if (!bill) return;
+        const printable = $("#printable");
+        printable.innerHTML = `<h1>${bill.t === "quote" ? "QUOTATION" : bill.t === "buy" ? "PURCHASE" : "INVOICE"}</h1><p>${escapeHtml(bill.no)} · ${escapeHtml(bill.date)}<br>${escapeHtml(nameOf(bill.party))}</p><table><thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${(bill.items || []).map(item => `<tr><td>${escapeHtml(item.name)}</td><td>${number(item.qty)}</td><td>${money(item.rate)}</td><td>${money(item.qty*item.rate)}</td></tr>`).join("")}</tbody></table><p>Discount: ${money(bill.disc)}<br>GST: ${money(bill.tax)}<br><strong>Total: ${money(bill.total)}</strong><br>Paid: ${money(bill.paid)} · Baaki: ${money(bill.total-bill.paid)}</p>`;
+        printable.hidden = false; window.print(); printable.hidden = true;
+      }
+      document.addEventListener("click",event => {
+        const button = event.target.closest("button"); if (!button) return;
+        const data = button.dataset;
+        if (data.tab) { tab = data.tab; cart = []; editing = null; tell(""); render(); }
+        else if (data.cut !== undefined) { cart.splice(Number(data.cut),1); render(); }
+        else if (data.edit) { editing = data.edit; render(); }
+        else if (data.del) { if (window.confirm("Is record ko hatana hai?")) { remove(data.del); render(); } }
+        else if (data.period) { period = data.period; render(); }
+        else if (data.print) printBill(data.print);
+        else if ("csv" in data) {
+          const rows = ["Type,Date,Name,Amount",...["sale","buy","money"].flatMap(type => all(type).map(item => [item.kind || type,item.date,nameOf(item.party),item.total ?? item.amount].map(value => `"${String(value ?? "").replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')}"`).join(",")))];
+          download("report.csv","\ufeff"+rows.join("\n"),"text/csv;charset=utf-8");
+        } else if ("backup" in data) download(`business-backup-${today()}.json`,JSON.stringify(Object.values(records),null,2),"application/json");
+      });
+      document.addEventListener("submit",event => {
+        event.preventDefault();
+        const formElement = event.target, values = Object.fromEntries(new FormData(formElement));
+        if (formElement.id === "line") {
+          const product = records[values.pid];
+          if (!product || number(values.qty) <= 0) return tell("Sahi product aur 0 se zyada quantity chunein.");
+          cart.push({pid:product.id,name:product.name,qty:number(values.qty),rate:values.rate === "" ? number(tab === "buy" ? product.cost : product.price) : number(values.rate),cost:number(product.cost)});
+        } else if (formElement.id === "bill") {
+          if (!cart.length) return tell("Pehle item jodein.");
+          const subtotal = cart.reduce((sum,item) => sum + item.qty*item.rate,0), discount = Math.min(number(values.disc),subtotal), tax = (subtotal-discount)*number(values.gst)/100, total = subtotal-discount+tax;
+          if (number(values.paid) < 0 || number(values.paid) > total) return tell("Paid amount total ke beech me hona chahiye.");
+          const prefix = {sale:"INV",buy:"PUR",quote:"QT"}[tab], bill = {...values,t:tab,no:`${prefix}-${Date.now().toString().slice(-7)}`,items:cart,disc:discount,tax,total,paid:values.paid === "" ? total : number(values.paid)};
+          if (!values.party && bill.paid < total) return tell("Udhaar ke liye customer/supplier chunein.");
+          put(bill); cart = []; tell(`${bill.no} save ho gaya.`);
+        } else if (formElement.id === "master") {
+          const id = editing; editing = null; put({...values,t:tab,...(id && {id})}); tell("Save ho gaya.");
+        } else if (formElement.id === "attendance") {
+          put({...values,t:"att",id:`att-${values.staff}-${values.date}`}); tell("Attendance save ho gayi.");
+        } else if (formElement.id === "money") {
+          if (number(values.amount) <= 0) return tell("Amount 0 se zyada likhein.");
+          put({...values,t:"money"}); tell("Entry save ho gayi.");
+        }
+        render();
+      });
+      document.addEventListener("change",async event => {
+        if (event.target.id !== "restore" || !event.target.files?.[0]) return;
+        try {
+          const parsed = JSON.parse(await event.target.files[0].text());
+          if (!Array.isArray(parsed)) throw new Error("Backup format galat hai.");
+          const valid = parsed.filter(item => item && /^[\w-]+$/.test(item.id || "") && (Object.keys(tabs).includes(item.t) || ["money","att"].includes(item.t)));
+          valid.forEach(item => { records[item.id] = item; });
+          saveLocal(); tell(`${valid.length} record restore hue.`); render();
+        } catch (error) { tell("Ye sahi backup file nahi hai."); }
+      });
+      $("#install").addEventListener("click",async () => {
+        if (installPrompt) { installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; $("#install").hidden = true; }
+        else tell("Browser menu kholkar 'Install app' ya 'Add to Home Screen' chunein.");
+      });
+      window.addEventListener("beforeinstallprompt",event => { event.preventDefault(); installPrompt = event; $("#install").hidden = false; });
+      window.addEventListener("appinstalled",() => { $("#install").hidden = true; tell("App install ho gaya."); });
+      try { records = JSON.parse(localStorage.getItem("bmp")) || {}; }
+      catch (error) { records = {}; tell("Purana data read nahi hua. Backup file se restore karke dekhein."); }
+      render();
+      if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("./sw.js").catch(() => tell("Offline mode shuru nahi hua; internet ke saath app chalega."));
+      if (/iphone|ipad|ipod/i.test(navigator.userAgent) && !window.matchMedia("(display-mode: standalone)").matches) {
+        $("#install").hidden = false;
+        $("#install").textContent = "Install help";
+      }
+    })();
+  </script>
+</body>
+</html>
